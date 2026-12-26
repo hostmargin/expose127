@@ -9,7 +9,7 @@ module.exports = {
   // token and this app's own session cookie.
   SSO_SECRET: process.env.SSO_SECRET || '',
 
-  PORTAL_LOGIN_URL: process.env.PORTAL_LOGIN_URL || 'https://hostmargin.com/en-in/sso',
+  PORTAL_LOGIN_URL: process.env.PORTAL_LOGIN_URL || 'https://bird.bienterprises.co/portal/login',
 
   // Same SQLite file the tunnel-server (hostmargin-full/server) writes to.
   DB_PATH: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'expose127.db'),
