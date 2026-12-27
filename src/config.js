@@ -30,7 +30,14 @@ module.exports = {
   // SSO handoff token lifetime (ms) — short, single use in practice
   SSO_TOKEN_TTL_MS: 60 * 1000, // 60s
 
-  // ── Admin panel (/admin) — single hardcoded operator account ────────────────
+  // ── Admin panel (/admin) — staff come from BIRD ─────────────────────────────
+  BIRD_STAFF_SECRET: process.env.BIRD_STAFF_SECRET || '',
+  BIRD_ADMIN_URL: process.env.BIRD_ADMIN_URL || 'https://bird.bienterprises.co/admin-panels/expose127',
+  // Short: when it ends BIRD signs them in again without asking, unless their
+  // access was taken away in the meantime.
+  BIRD_SESSION_TTL_MS: 60 * 60 * 1000, // 1h
+
+  // The older single operator account. Leave the hash empty to switch it off.
   ADMIN_EMAIL: process.env.ADMIN_EMAIL || '',
   ADMIN_PASSWORD_HASH: process.env.ADMIN_PASSWORD_HASH || '',
   ADMIN_SECRET: process.env.ADMIN_SECRET || '',

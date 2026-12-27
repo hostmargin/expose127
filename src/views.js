@@ -1197,12 +1197,15 @@ function renderLogs({ subdomain, rows, tunnelDomain, backHref, backLabel }) {
   `);
 }
 
-function renderAdminLogin({ error }) {
+function renderAdminLogin({ error, birdUrl, passwordLogin }) {
   return shell('Admin login', `
     <div class="card" style="max-width:420px;margin:2rem auto 0">
       <h2>Admin login</h2>
       ${error ? `<p class="sub" style="color:var(--red)">${error}</p>` : ''}
-      <form method="post" action="/admin/login">
+      ${birdUrl ? `<a href="${birdUrl}" class="nav-cta" style="display:block;text-align:center;margin-top:1rem">Sign in with BIRD</a>` : ''}
+      ${birdUrl && passwordLogin ? '<p class="sub" style="text-align:center;margin:1.25rem 0">or with the old admin account</p>' : ''}
+      ${!birdUrl && !passwordLogin ? '<p class="sub">Admin sign-in isn\'t set up on this server.</p>' : ''}
+      ${passwordLogin ? `<form method="post" action="/admin/login">
         <div style="margin-bottom:1rem">
           <label class="sub" style="display:block;margin-bottom:.4rem">Email</label>
           <input type="email" name="email" required autofocus
@@ -1216,7 +1219,7 @@ function renderAdminLogin({ error }) {
                    font-family:var(--font-mono);font-size:.9rem;padding:.6rem .8rem;border-radius:4px">
         </div>
         <button type="submit" style="width:100%">Sign in</button>
-      </form>
+      </form>` : ''}
     </div>
   `, adminNav(false));
 }

@@ -33,8 +33,12 @@ function sha256(str) {
   return crypto.createHash('sha256').update(str, 'utf8').digest();
 }
 
+function hasPasswordLogin() {
+  return !!(cfg.ADMIN_EMAIL && cfg.ADMIN_PASSWORD_HASH);
+}
+
 function verifyCredentials(email, password) {
-  if (!cfg.ADMIN_EMAIL || !cfg.ADMIN_PASSWORD_HASH) return false;
+  if (!hasPasswordLogin()) return false;
   if (typeof email !== 'string') return false;
 
   // Hash both sides to fixed-length digests first — timingSafeEqual requires
@@ -67,43 +71,46 @@ function sign(payloadB64) {
 
 // Signed cookies are inherently stateless — clearing the cookie on logout
 // doesn't stop a copy of that same token (if it leaked) from still being
-// accepted until it naturally expires. revokedBefore closes that gap: any
-// session issued before the last logout is rejected outright, even if its
-// signature and expiry are otherwise valid. Resets on process restart —
-// acceptable for a single operator account.
-let revokedBefore = 0;
+// accepted until it naturally expires. signedOut closes that gap: each session
+// has its own id, and signing out refuses that one only, so one person leaving
+// doesn't sign out everyone else. Resets on process restart — sessions are
+// short, so that's acceptable.
+const signedOut = new Map(); // sid -> exp
 
-function createSessionCookie() {
-  const payload = { admin: true, iat: Date.now(), exp: Date.now() + cfg.ADMIN_SESSION_TTL_MS };
+function createSessionCookie(by, ttlMs = cfg.ADMIN_SESSION_TTL_MS) {
+  const payload = { admin: true, by, sid: crypto.randomUUID(), exp: Date.now() + ttlMs };
   const payloadB64 = base64urlEncode(JSON.stringify(payload));
   return `${payloadB64}.${sign(payloadB64)}`;
 }
 
-function invalidateAllSessions() {
-  revokedBefore = Date.now();
+function endSession(cookieValue) {
+  const session = readSession(cookieValue);
+  if (!session) return;
+  for (const [sid, exp] of signedOut) if (exp < Date.now()) signedOut.delete(sid);
+  signedOut.set(session.sid, session.exp);
 }
 
-function verifySessionCookie(cookieValue) {
-  if (!cookieValue || typeof cookieValue !== 'string') return false;
-  if (!cfg.ADMIN_SECRET) return false;
+/** The session in this cookie, or null if it's forged, expired or signed out. */
+function readSession(cookieValue) {
+  if (!cookieValue || typeof cookieValue !== 'string') return null;
+  if (!cfg.ADMIN_SECRET) return null;
 
   const parts = cookieValue.split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payloadB64, signature] = parts;
 
   const expectedSig = sign(payloadB64);
   const sigA = Buffer.from(signature);
   const sigB = Buffer.from(expectedSig);
-  if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) return false;
+  if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) return null;
 
   try {
     const payload = JSON.parse(base64urlDecode(payloadB64));
-    if (payload.admin !== true) return false;
-    if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return false;
-    if (typeof payload.iat !== 'number' || payload.iat < revokedBefore) return false;
-    return true;
+    if (payload.admin !== true || typeof payload.sid !== 'string') return null;
+    if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return null;
+    return signedOut.has(payload.sid) ? null : payload;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -135,10 +142,11 @@ function recordSuccess(ip) {
 }
 
 module.exports = {
+  hasPasswordLogin,
   verifyCredentials,
   createSessionCookie,
-  verifySessionCookie,
-  invalidateAllSessions,
+  readSession,
+  endSession,
   isLockedOut,
   recordFailure,
   recordSuccess,

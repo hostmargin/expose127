@@ -7,6 +7,7 @@ const cookie = require('cookie');
 const cfg = require('./config');
 const sso = require('./sso');
 const admin = require('./admin');
+const bird = require('./bird');
 const db = require('./db');
 const views = require('./views');
 
@@ -119,12 +120,33 @@ app.get('/dashboard/tunnels/:subdomain/logs', requireSession, (req, res) => {
 // the client dashboard) ─────────────────────────────────────────────────────
 function readAdminSession(req) {
   const cookies = cookie.parse(req.headers.cookie || '');
-  return admin.verifySessionCookie(cookies.exp127_admin);
+  return admin.readSession(cookies.exp127_admin);
+}
+
+function setAdminCookie(res, value, maxAgeMs) {
+  res.setHeader('Set-Cookie', cookie.serialize('exp127_admin', value, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'lax',
+    maxAge: maxAgeMs / 1000,
+    path: '/',
+  }));
+}
+
+function adminLoginPage(error) {
+  return views.renderAdminLogin({
+    error,
+    birdUrl: bird.isConfigured() ? cfg.BIRD_ADMIN_URL : null,
+    passwordLogin: admin.hasPasswordLogin(),
+  });
 }
 
 function requireAdminSession(req, res, next) {
   if (!readAdminSession(req)) {
-    return res.redirect('/admin/login');
+    // The page's own background refresh can't follow BIRD's redirect; told
+    // 401, it reloads the page, which can.
+    if (req.get('X-Requested-With') === 'fetch') return res.sendStatus(401);
+    return res.redirect(bird.isConfigured() ? cfg.BIRD_ADMIN_URL : '/admin/login');
   }
   next();
 }
@@ -135,41 +157,43 @@ function clientIp(req) {
 
 app.get('/admin/login', (req, res) => {
   if (readAdminSession(req)) return res.redirect('/admin');
-  res.send(views.renderAdminLogin({}));
+  res.send(adminLoginPage());
+});
+
+// Staff arriving from BIRD with a one-use token (see bird.js). A bad token
+// shows the sign-in page and never bounces back to BIRD, so it can't loop.
+app.get('/admin/sso', (req, res) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  const staff = bird.verifyStaffToken(req.query.token);
+  if (!staff) {
+    return res.status(403).send(adminLoginPage('That sign-in link has expired or was already used. Open Expose127 from BIRD again.'));
+  }
+
+  console.log(`[admin] signed in through BIRD: ${JSON.stringify(staff.email)}`);
+  setAdminCookie(res, admin.createSessionCookie(staff.email, cfg.BIRD_SESSION_TTL_MS), cfg.BIRD_SESSION_TTL_MS);
+  res.redirect('/admin');
 });
 
 app.post('/admin/login', (req, res) => {
   const ip = clientIp(req);
   if (admin.isLockedOut(ip)) {
-    return res.status(429).send(views.renderAdminLogin({ error: 'Too many failed attempts. Try again in 15 minutes.' }));
+    return res.status(429).send(adminLoginPage('Too many failed attempts. Try again in 15 minutes.'));
   }
 
   const { email, password } = req.body || {};
   if (!admin.verifyCredentials(email, password)) {
     admin.recordFailure(ip);
-    return res.status(401).send(views.renderAdminLogin({ error: 'Invalid email or password.' }));
+    return res.status(401).send(adminLoginPage('Invalid email or password.'));
   }
   admin.recordSuccess(ip);
 
-  res.setHeader('Set-Cookie', cookie.serialize('exp127_admin', admin.createSessionCookie(), {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    maxAge: cfg.ADMIN_SESSION_TTL_MS / 1000,
-    path: '/',
-  }));
+  setAdminCookie(res, admin.createSessionCookie(cfg.ADMIN_EMAIL), cfg.ADMIN_SESSION_TTL_MS);
   res.redirect('/admin');
 });
 
 app.get('/admin/logout', (req, res) => {
-  admin.invalidateAllSessions();
-  res.setHeader('Set-Cookie', cookie.serialize('exp127_admin', '', {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    maxAge: 0,
-    path: '/',
-  }));
+  admin.endSession(cookie.parse(req.headers.cookie || '').exp127_admin);
+  setAdminCookie(res, '', 0);
   res.redirect('/admin/login');
 });
 
