@@ -27,9 +27,13 @@ app.get('/terms', (req, res) => {
   res.send(views.renderTerms());
 });
 
-// Remaining static assets (favicon.ico, logo-expose127.png) live one level
-// up from src/.
-app.use(express.static(path.join(__dirname, '..'), { index: false }));
+// The only files the public may have, by name. Never serve the project folder
+// itself: it holds the source code and data/ (customers' tokens and requests).
+const ROOT = path.join(__dirname, '..');
+for (const file of ['favicon.ico', 'logo-expose127.png']) {
+  app.get(`/${file}`, (req, res) => res.sendFile(file, { root: ROOT }));
+}
+app.use('/social', express.static(path.join(ROOT, 'social'), { index: false }));
 
 function readSession(req) {
   const cookies = cookie.parse(req.headers.cookie || '');
